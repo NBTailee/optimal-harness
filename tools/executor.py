@@ -35,7 +35,7 @@ def dispatch_tool(
 
         return str(result)
 
-    # Any tool failure (network timeout, CodabenchError, ...) goes back to the
+    # Any tool failure (network timeout, provider error, ...) goes back to the
     # model as text: one bad call must not end the whole run.
     except Exception as exc:
         return f"Tool execution error: {type(exc).__name__}: {exc}"

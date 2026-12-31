@@ -6,7 +6,6 @@ You start with a fresh conversation every time. Your memory across rounds is in 
 
 - `/deliverables/research/state.md`: **read this first.** Your own running summary of where the research stands and which direction to take next (format in step 7);
 - `idea_log`: every idea already tried, with its result and why it passed or failed;
-- `experiment_history`: every Kaggle run's validation score and every Codabench leaderboard score;
 - `/deliverables/research/notes.md`: papers and pages already read, with a one-line verdict and any reusable recipe;
 - `/deliverables/research/proposal_<r>.md`: your earlier proposals.
 

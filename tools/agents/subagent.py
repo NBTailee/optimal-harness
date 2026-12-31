@@ -23,23 +23,15 @@ def _system_prompt(config, tools: list, context) -> str:
     from prompt.registry import PromptRegistry
     from prompt.render import render_prompt
     from tools.skills import skills_prompt
-    from tools.codabench import codabench_status
-    from tools.colab import colab_status_line
 
     registry = PromptRegistry(template_dir=str(TEMPLATE_DIR))
     role = config.system_prompt or registry.get(config.name) or (
         f"# Sub-agent: {config.name}\n\n{config.description}\n")
 
-    monitor = getattr(context.kaggle_manager, "wandb_monitor", None)
     values = {
         "tools": "\n".join(f"- {t['function']['name']}" for t in tools),
         "skills": skills_prompt(),
         "deliverables_dir": str(context.deliverables_dir),
-        "kaggle_sandbox_dir": str(context.kaggle_manager.kernel_executor.kernel_path),
-        "wandb_status": "enabled" if monitor else "disabled",
-        "wandb_project": monitor.project if monitor else "",
-        "codabench_status": codabench_status(getattr(context, "codabench", None)),
-        "colab_status": colab_status_line(getattr(context, "colab", None)),
     }
     # Drop the main agent's "delegate every experiment" block.
     base = re.sub(r"<!-- main-agent-only -->.*?<!-- /main-agent-only -->\n?",
@@ -95,14 +87,13 @@ def _load_session(name: str, context, round_: int):
 
 def run_subagent(agent_name: str, task: str, session: str = "fresh", context=None) -> str:
     from harness import _run_one, write_json_atomic
-    from tools.ideas import current_round
     from tools.todos import TODOS
 
     if session not in ("fresh", "continue"):
         raise ValueError("session must be 'fresh' or 'continue'")
     config = get_agent(agent_name)
     tools = _child_tools(config)
-    round_ = current_round(context)
+    round_ = 1  # idea rounds came from the removed tools.ideas ledger; sessions no longer expire
 
     previous, reason = (None, None)
     if session == "continue":

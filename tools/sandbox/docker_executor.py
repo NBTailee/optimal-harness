@@ -30,16 +30,13 @@ class DockerExecutor:
             result.returncode == 0 and result.stdout.strip() == "true"
         )
 
-    def create(self, container_name, workspace, kaggle):
+    def create(self, container_name, workspace):
         workspace = Path(workspace).resolve()
 
         if not workspace.is_dir():
             raise NotADirectoryError(str(workspace))
 
-        kaggle = Path(kaggle).resolve()
 
-        if not kaggle.is_dir():
-            raise NotADirectoryError(str(kaggle))
 
         return self._run([
             "run",
@@ -70,7 +67,6 @@ class DockerExecutor:
 
 
             "--mount",
-            f"type=bind,source={kaggle},target=/kaggle_sandbox",
 
             "--workdir", "/deliverables",
             self.image,

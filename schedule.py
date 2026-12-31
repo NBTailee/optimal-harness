@@ -9,13 +9,8 @@ import json
 from prompt.registry import PromptRegistry
 from prompt.render import render_prompt
 from context.trajectory import _construct_trajectory
-from tools.sandbox.model import ToolContext, CodabenchPolicy, ColabPolicy
-from tools.codabench import codabench_status
-from tools.colab import colab_status_line, stop_all as stop_colab
-from tools.training_orchestrator.kaggle_executor import KernelExecutor, ModelExecutor, DatasetExecutor
-from tools.training_orchestrator.kaggle_manager import KaggleManager
+from tools.sandbox.model import ToolContext
 from tools.registry import MAIN_TOOL_SCHEMAS
-from tools.training_orchestrator.wandb_monitor import WandbMonitor, wandb_enabled
 from tools.sandbox.manager import SandboxManager
 from tools.host.file_system import HostFilesystem
 
@@ -106,21 +101,14 @@ class Scheduler:
         root: Path,
         name_space: NameSpace,
         resume: Path = None,
-        codabench: dict | None = None,
-        colab: dict | None = None,
     ):
-        """codabench: e.g. {"competition_id": 1234, "phase_ids": [5678], "max_submissions": 2}
-        allows Codabench submissions in this run; without it the agent cannot submit.
-        colab: e.g. {"gpus": ["T4"], "max_hours": 4, "wandb": True} lets the agent also train on Google Colab."""
-        self.colab = ColabPolicy(**colab) if colab else None
-        self.codabench = CodabenchPolicy(**codabench) if codabench else None
         self.MAX_TURNS = MAX_TURNS
         self.prompt_registry = prompt_registry
         self.prompt_name = prompt_name
         self.render_dict = render_dict
         self.root = root
         self.name_space = name_space
-        # Resume reuses the run folder, so files, W&B project and Kaggle ids stay the same.
+        # Resume reuses the run folder, so files and ids stay the same.
         self.resume_dir, self.resume = resume_paths(resume) if resume else (None, None)
 
     def build(self):
@@ -137,75 +125,22 @@ class Scheduler:
         deliverables_dir = task_dir / "deliverables"
         deliverables_dir.mkdir(parents=True, exist_ok=True)
 
-        # create kaggle sandbox dir inside deliverables
-        kaggle_sandbox_dir = task_dir / "kaggle_sandbox"
-        kaggle_sandbox_dir.mkdir(parents=True, exist_ok=True)
-
-        # AgentRun and its examples, readable at /kaggle_sandbox; kaggle_push inlines agent_run.py.
-        for name in ("agent_run.py", "agent_run_adapters.py"):
-            shutil.copy(Path(self.root) / "prompt" / "snippets" /
-                        name, kaggle_sandbox_dir / name)
-
         # render prompt
         self.render_dict["deliverables_dir"] = str(deliverables_dir)
-        self.render_dict["kaggle_sandbox_dir"] = str(kaggle_sandbox_dir)
-        self.render_dict["wandb_status"] = "enabled" if wandb_enabled(
-        ) else "disabled"
-        wandb_project = task_dir.name  # run id, e.g. test-wb-26-11-2026_22-13-10
-        self.render_dict["wandb_project"] = wandb_project
         self.render_dict["tools"] = "\n".join(
             f"- {t['function']['name']}" for t in MAIN_TOOL_SCHEMAS)
 
         # Tool context preparation
         host_system = HostFilesystem(
-            allowed_roots_read=[self.root], allowed_roots_write=[deliverables_dir, kaggle_sandbox_dir])
+            allowed_roots_read=[self.root], allowed_roots_write=[deliverables_dir])
         sandbox_manager = SandboxManager()
-
-        # Kaggle executors init
-        kaggle_id = task_dir.name  # task_dir is runs/<run id>
-        kernel_executor = KernelExecutor(
-            kernel_path=kaggle_sandbox_dir, output_path=kaggle_sandbox_dir / "output", kernel_id=f"nbtailee22/{kaggle_id}")
-
-        dataset_path = Path(kaggle_sandbox_dir / "dataset")
-        dataset_path.mkdir(parents=True, exist_ok=True)
-        dataset_executor = DatasetExecutor(
-            dataset_path=dataset_path, dataset_id=f"nbtailee22/{kaggle_id}-dataset", timeout=6000)
-
-        model_path = Path(kaggle_sandbox_dir / "model")
-        model_path.mkdir(parents=True, exist_ok=True)
-        model_executor = ModelExecutor(
-            model_path=model_path, model_ref=f"nbtailee22/{kaggle_id}-model", timeout=2000)
-
-        # One W&B project per schedule run; every training run of the task goes in it.
-        wandb_monitor = None
-        if wandb_enabled():
-            wandb_monitor = WandbMonitor(project=wandb_project)
-            try:
-                created = wandb_monitor.ensure_project(wandb_project)
-                print(
-                    f"[W&B] {'created' if created else 'using'} project {wandb_monitor.path}")
-            except Exception as exc:
-                # W&B also creates the project on the first logged run.
-                print(f"[W&B] could not create project {wandb_project}: {exc}")
-
-        kaggle_manager = KaggleManager(
-            kernel_executor,
-            dataset_executor,
-            model_executor,
-            wandb_monitor
-        )
 
         self.tool_context = ToolContext(
             run_id=str(self.name_space),
             deliverables_dir=deliverables_dir,
             sandbox=sandbox_manager,
-            kaggle_manager=kaggle_manager,
             host_filesystem=host_system,
-            codabench=self.codabench,
-            colab=self.colab,
         )
-        self.render_dict["codabench_status"] = codabench_status(self.codabench)
-        self.render_dict["colab_status"] = colab_status_line(self.colab)
 
         # start Docker container; a fresh one, since a kernel restart can leave the old one
         # running with another run's folders mounted (the name comes from the namespace)
@@ -213,7 +148,6 @@ class Scheduler:
         self.tool_context.sandbox.ensure(
             run_id=self.tool_context.run_id,
             workspace=deliverables_dir,
-            kaggle=kaggle_sandbox_dir
         )
 
     def run(self, task: str):
@@ -255,7 +189,6 @@ class Scheduler:
                               transcript=full_history, on_record=checkpoint)
         finally:
             # Runs on crash or Ctrl+C too: no leaked container, transcript kept.
-            stop_colab(self.tool_context)
             self.tool_context.sandbox.destroy(run_id=self.tool_context.run_id)
             write_json_atomic(history_dir / "history_full.json", full_history)
 
@@ -278,12 +211,10 @@ def run_task(
     root: Path,
     name_space: NameSpace,
     resume: Path = None,
-    codabench: dict | None = None,
-    colab: dict | None = None,
 ):
     """Build and run in one call (kept for existing notebooks)."""
     scheduler = Scheduler(MAX_TURNS, prompt_registry, prompt_name,
-                          render_dict, root, name_space, resume, codabench, colab)
+                          render_dict, root, name_space, resume)
     scheduler.build()
     scheduler.run(task)
     return scheduler
