@@ -1,0 +1,11 @@
+.env
+/runs
+test.ipynb
+/docs
+/test_things
+/tests
+/specs
+CLAUDE.md
+
+__pycache__/
+*.pyc
